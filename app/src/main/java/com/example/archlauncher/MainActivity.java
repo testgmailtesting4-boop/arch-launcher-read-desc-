@@ -482,4 +482,32 @@ public class MainActivity extends Activity {
         scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
-    void
+        void tick() {
+        String s = new SimpleDateFormat("EEE HH:mm", Locale.getDefault()).format(new Date());
+        for (TextView c : clocks) c.setText(s);
+        h.removeCallbacks(tickR);
+        h.postDelayed(tickR, 30000);
+    }
+
+    TextView clock(int color) { TextView c = tv("", color); clocks.add(c); return c; }
+    View spacer() {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        return v;
+    }
+    TextView btn(String s, int color, View.OnClickListener l) {
+        TextView b = tv(s, color);
+        b.setOnClickListener(l);
+        return b;
+    }
+    TextView tv(String s, int color) {
+        TextView v = new TextView(this);
+        v.setText(s);
+        v.setTextColor(color);
+        v.setTypeface(Typeface.MONOSPACE);
+        v.setTextSize(14);
+        v.setPadding(dp(12), dp(10), dp(12), dp(10));
+        return v;
+    }
+    int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+}
