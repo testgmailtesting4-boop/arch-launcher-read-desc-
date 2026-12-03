@@ -1,20 +1,27 @@
 package com.example.archlauncher;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -27,16 +34,17 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
-    // name, background, bar, accent, top bar? (1/0), menu label
+    // name, background, bar, accent, top bar? (1/0), menu label, floating bottom panel? (1/0)
     static final String[][] THEMES = {
-        {"arch",     "#0B0F14", "#11161D", "#1793D1", "0", "arch"},
-        {"gnome",    "#241F31", "#1A1A1A", "#3584E4", "1", "Apps"},
-        {"cinnamon", "#2B2F33", "#1F2326", "#8FBF5A", "0", "Menu"},
-        {"kde",      "#232629", "#31363B", "#3DAEE9", "0", "Kickoff"}
+        {"arch",     "#0B0F14", "#11161D", "#1793D1", "0", "arch",    "0"},
+        {"gnome",    "#241F31", "#1A1A1A", "#3584E4", "1", "Apps",    "1"},
+        {"cinnamon", "#2B2F33", "#1F2326", "#8FBF5A", "0", "Menu",    "0"},
+        {"kde",      "#232629", "#31363B", "#3DAEE9", "0", "Kickoff", "1"}
     };
 
     SharedPreferences prefs;
@@ -50,6 +58,8 @@ public class MainActivity extends Activity {
     BaseAdapter ad;
     List<ResolveInfo> apps = new ArrayList<>();
     List<TextView> clocks = new ArrayList<>();
+    HashMap<String, String> labels = new HashMap<>();
+    HashMap<String, Drawable> icons = new HashMap<>();
     String[] t = THEMES[0];
     Handler h = new Handler(Looper.getMainLooper());
     Runnable tickR = this::tick;
@@ -98,29 +108,46 @@ public class MainActivity extends Activity {
         grid.setNumColumns(4);
         grid.setVerticalSpacing(dp(12));
         grid.setPadding(dp(8), dp(12), dp(8), dp(8));
+        grid.setScrollingCacheEnabled(false);
         ad = new BaseAdapter() {
             public int getCount() { return apps.size(); }
             public Object getItem(int i) { return apps.get(i); }
             public long getItemId(int i) { return i; }
             public View getView(int i, View cv, ViewGroup parent) {
-                ResolveInfo r = apps.get(i);
-                LinearLayout l = new LinearLayout(MainActivity.this);
-                l.setOrientation(LinearLayout.VERTICAL);
-                l.setGravity(Gravity.CENTER);
-                ImageView iv = new ImageView(MainActivity.this);
-                iv.setImageDrawable(r.loadIcon(pm));
-                l.addView(iv, new LinearLayout.LayoutParams(dp(48), dp(48)));
-                TextView tx = tv(String.valueOf(r.loadLabel(pm)), Color.WHITE);
-                tx.setTextSize(11);
-                tx.setSingleLine(true);
-                tx.setEllipsize(TextUtils.TruncateAt.END);
-                tx.setGravity(Gravity.CENTER);
-                l.addView(tx);
+                String k = key(apps.get(i));
+                LinearLayout l;
+                ImageView iv;
+                TextView tx;
+                if (cv == null) {
+                    l = new LinearLayout(MainActivity.this);
+                    l.setOrientation(LinearLayout.VERTICAL);
+                    l.setGravity(Gravity.CENTER);
+                    iv = new ImageView(MainActivity.this);
+                    l.addView(iv, new LinearLayout.LayoutParams(dp(48), dp(48)));
+                    tx = tv("", Color.WHITE);
+                    tx.setTextSize(11);
+                    tx.setSingleLine(true);
+                    tx.setEllipsize(TextUtils.TruncateAt.END);
+                    tx.setGravity(Gravity.CENTER);
+                    l.addView(tx);
+                } else {
+                    l = (LinearLayout) cv;
+                    iv = (ImageView) l.getChildAt(0);
+                    tx = (TextView) l.getChildAt(1);
+                }
+                iv.setImageDrawable(icons.get(k));
+                tx.setText(labels.get(k));
                 return l;
             }
         };
         grid.setAdapter(ad);
         grid.setOnItemClickListener((p, v, i, id) -> launch(apps.get(i)));
+        grid.setOnItemLongClickListener((p, v, i, id) -> {
+            Intent x = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + apps.get(i).activityInfo.packageName));
+            startActivity(x);
+            return true;
+        });
 
         content.addView(term, new FrameLayout.LayoutParams(-1, -1));
         content.addView(grid, new FrameLayout.LayoutParams(-1, -1));
@@ -131,6 +158,7 @@ public class MainActivity extends Activity {
 
         loadApps();
         applyTheme(prefs.getString("theme", "arch"));
+        applyOrientation(prefs.getString("orient", "auto"));
         show(false);
         print("Arch Linux launcher. Type 'help'.");
     }
@@ -138,12 +166,23 @@ public class MainActivity extends Activity {
     @Override protected void onResume() { super.onResume(); loadApps(); }
     @Override public void onBackPressed() { show(false); }
 
+    String key(ResolveInfo r) {
+        return r.activityInfo.packageName + "/" + r.activityInfo.name;
+    }
+
     void loadApps() {
         Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         apps = new ArrayList<>(pm.queryIntentActivities(i, 0));
         apps.removeIf(r -> r.activityInfo.packageName.equals(getPackageName()));
+        for (ResolveInfo r : apps) {
+            String k = key(r);
+            if (!labels.containsKey(k)) {
+                labels.put(k, String.valueOf(r.loadLabel(pm)));
+                icons.put(k, r.loadIcon(pm));
+            }
+        }
         Collections.sort(apps, (a, b) ->
-            a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
+            labels.get(key(a)).compareToIgnoreCase(labels.get(key(b))));
         if (ad != null) ad.notifyDataSetChanged();
     }
 
@@ -155,6 +194,18 @@ public class MainActivity extends Activity {
     void show(boolean g) {
         grid.setVisibility(g ? View.VISIBLE : View.GONE);
         term.setVisibility(g ? View.GONE : View.VISIBLE);
+        if (g) {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(in.getWindowToken(), 0);
+        }
+    }
+
+    void applyOrientation(String o) {
+        int v = o.equals("portrait") ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+              : o.equals("landscape") ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+              : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        setRequestedOrientation(v);
+        prefs.edit().putString("orient", o).apply();
     }
 
     void applyTheme(String name) {
@@ -162,9 +213,17 @@ public class MainActivity extends Activity {
         prefs.edit().putString("theme", t[0]).apply();
         int bg = Color.parseColor(t[1]), bar = Color.parseColor(t[2]), ac = Color.parseColor(t[3]);
         boolean top = t[4].equals("1");
+        boolean floating = t[6].equals("1");
         root.setBackgroundColor(bg);
         topBar.setBackgroundColor(bar);
-        bottomBar.setBackgroundColor(bar);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(bar);
+        gd.setCornerRadius(floating ? dp(24) : 0);
+        bottomBar.setBackground(gd);
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) bottomBar.getLayoutParams();
+        int m = floating ? dp(10) : 0;
+        lp.setMargins(m, m, m, m);
+        bottomBar.setLayoutParams(lp);
         topBar.setVisibility(top ? View.VISIBLE : View.GONE);
         out.setTextColor(Color.rgb(220, 220, 220));
         in.setTextColor(ac);
@@ -193,18 +252,21 @@ public class MainActivity extends Activity {
             case "": break;
             case "help":
                 print("help | ls | open <app> | desktop | clear | uname -a | neofetch\n"
-                    + "theme arch|gnome|cinnamon|kde");
+                    + "whoami | date | echo <text>\n"
+                    + "theme arch|gnome|cinnamon|kde\n"
+                    + "rotate portrait|landscape|auto\n"
+                    + "(long-press an app in the desktop for app info)");
                 break;
             case "ls":
                 StringBuilder sb = new StringBuilder();
-                for (ResolveInfo r : apps) sb.append(r.loadLabel(pm)).append("  ");
+                for (ResolveInfo r : apps) sb.append(labels.get(key(r))).append("  ");
                 print(sb.toString());
                 break;
             case "open":
                 String q = p.length > 1 ? p[1].toLowerCase() : "";
                 boolean ok = false;
                 for (ResolveInfo r : apps) {
-                    if (!q.isEmpty() && r.loadLabel(pm).toString().toLowerCase().contains(q)) {
+                    if (!q.isEmpty() && labels.get(key(r)).toLowerCase().contains(q)) {
                         launch(r); ok = true; break;
                     }
                 }
@@ -217,6 +279,16 @@ public class MainActivity extends Activity {
                 if (found) { applyTheme(n); print("desktop set to " + n); }
                 else print("usage: theme arch|gnome|cinnamon|kde");
                 break;
+            case "rotate":
+                String o = p.length > 1 ? p[1].trim() : "";
+                if (o.equals("portrait") || o.equals("landscape") || o.equals("auto")) {
+                    applyOrientation(o);
+                    print("orientation: " + o);
+                } else print("usage: rotate portrait|landscape|auto");
+                break;
+            case "whoami": print("user"); break;
+            case "date": print(new Date().toString()); break;
+            case "echo": print(p.length > 1 ? p[1] : ""); break;
             case "desktop": show(true); break;
             case "clear": out.setText(""); break;
             case "uname": print("Linux archlinux 6.6.0-arch1 #1 SMP PREEMPT_DYNAMIC aarch64 GNU/Linux"); break;
@@ -286,4 +358,4 @@ public class MainActivity extends Activity {
         return v;
     }
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
-                           }
+}
