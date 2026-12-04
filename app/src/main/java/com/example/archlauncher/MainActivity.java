@@ -42,7 +42,7 @@ import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
-    // name, background, bar, accent, top bar? (1/0), menu label, floating bottom panel? (1/0)
+    // name, background, bar, accent, (unused), menu label, (unused)
     static final String[][] THEMES = {
         {"arch",     "#0B0F14", "#11161D", "#1793D1", "0", "arch",    "0"},
         {"gnome",    "#241F31", "#1A1A1A", "#3584E4", "1", "Apps",    "1"},
@@ -52,12 +52,13 @@ public class MainActivity extends Activity {
 
     SharedPreferences prefs;
     PackageManager pm;
-    LinearLayout root, topBar, bottomBar, win, titleBar, menu;
+    LinearLayout root, topBar, bottomBar, win, titleBar, menu, web;
     FrameLayout content;
     GridView menuGrid, deskGrid;
     ScrollView scroll;
     TextView out, winTitle, hint;
     EditText in, search;
+    android.webkit.WebView wv;
     BaseAdapter menuAd, deskAd;
     List<ResolveInfo> apps = new ArrayList<>();
     List<ResolveInfo> shown = new ArrayList<>();
@@ -66,6 +67,8 @@ public class MainActivity extends Activity {
     HashMap<String, String> labels = new HashMap<>();
     HashMap<String, Drawable> icons = new HashMap<>();
     String[] t = THEMES[0];
+    boolean maxed = false;
+    String clockFmt = "EEE HH:mm";
     Handler h = new Handler(Looper.getMainLooper());
     Runnable tickR = this::tick;
 
@@ -88,6 +91,7 @@ public class MainActivity extends Activity {
                 l.addView(iv, new LinearLayout.LayoutParams(dp(48), dp(48)));
                 tx = tv("", Color.WHITE);
                 tx.setTextSize(11);
+                tx.setShadowLayer(4f, 0f, 1f, Color.BLACK);
                 tx.setSingleLine(true);
                 tx.setEllipsize(TextUtils.TruncateAt.END);
                 tx.setGravity(Gravity.CENTER);
@@ -101,6 +105,17 @@ public class MainActivity extends Activity {
             tx.setText(labels.get(k));
             return l;
         }
+    }
+
+    @Override protected void attachBaseContext(Context base) {
+        int d = base.getSharedPreferences("l", 0).getInt("dpi", 0);
+        if (d > 0) {
+            android.content.res.Configuration c =
+                new android.content.res.Configuration(base.getResources().getConfiguration());
+            c.densityDpi = d;
+            base = base.createConfigurationContext(c);
+        }
+        super.attachBaseContext(base);
     }
 
     @Override protected void onCreate(Bundle b) {
@@ -126,7 +141,7 @@ public class MainActivity extends Activity {
         deskGrid.setAdapter(deskAd);
         deskGrid.setOnItemClickListener((p, v, i, id) -> launch(pinned.get(i)));
         deskGrid.setOnItemLongClickListener((p, v, i, id) -> { choose(pinned.get(i), true); return true; });
-        hint = tv("Desktop is empty.\nOpen the menu and long-press an app to pin it here.", Color.GRAY);
+        hint = tv("Desktop is empty.\nTap + to add apps.", Color.LTGRAY);
         hint.setGravity(Gravity.CENTER);
 
         // terminal window
@@ -135,11 +150,7 @@ public class MainActivity extends Activity {
         win.setClipToOutline(true);
         titleBar = new LinearLayout(this);
         titleBar.setGravity(Gravity.CENTER_VERTICAL);
-        winTitle = tv("user@arch: ~", Color.WHITE);
-        TextView close = tv("\u2715", Color.WHITE);
-        close.setOnClickListener(v -> showTerm(false));
-        titleBar.addView(winTitle, new LinearLayout.LayoutParams(0, -2, 1f));
-        titleBar.addView(close);
+        winTitle = tv("Terminal", Color.WHITE);
         titleBar.setOnTouchListener(new View.OnTouchListener() {
             float dx, dy;
             public boolean onTouch(View v, MotionEvent e) {
@@ -182,7 +193,6 @@ public class MainActivity extends Activity {
         menu.setClipToOutline(true);
         menu.setPadding(dp(8), dp(8), dp(8), dp(8));
         search = new EditText(this);
-        search.setTypeface(Typeface.MONOSPACE);
         search.setSingleLine(true);
         search.setHint("Search apps");
         search.setTextColor(Color.WHITE);
@@ -203,6 +213,27 @@ public class MainActivity extends Activity {
         menu.addView(menuGrid, new LinearLayout.LayoutParams(-1, 0, 1f));
         menu.setVisibility(View.GONE);
 
+        // google window
+        web = new LinearLayout(this);
+        web.setOrientation(LinearLayout.VERTICAL);
+        web.setBackgroundColor(Color.BLACK);
+        LinearLayout wbar = new LinearLayout(this);
+        wbar.setBackgroundColor(Color.parseColor("#1A1A1A"));
+        wbar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView wback = tv("\u2190", Color.WHITE);
+        wback.setOnClickListener(v -> { if (wv.canGoBack()) wv.goBack(); });
+        TextView wclose = tv("\u2715", Color.WHITE);
+        wclose.setOnClickListener(v -> showWeb(false));
+        wbar.addView(wback);
+        wbar.addView(tv("Google", Color.WHITE), new LinearLayout.LayoutParams(0, -2, 1f));
+        wbar.addView(wclose);
+        wv = new android.webkit.WebView(this);
+        wv.getSettings().setJavaScriptEnabled(true);
+        wv.setWebViewClient(new android.webkit.WebViewClient());
+        web.addView(wbar, new LinearLayout.LayoutParams(-1, -2));
+        web.addView(wv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        web.setVisibility(View.GONE);
+
         content.addView(deskGrid, new FrameLayout.LayoutParams(-1, -1));
         content.addView(hint, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         FrameLayout.LayoutParams wl = new FrameLayout.LayoutParams(-1, dp(340), Gravity.TOP);
@@ -211,13 +242,14 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(dp(300), dp(440), Gravity.BOTTOM | Gravity.START);
         ml.setMargins(dp(10), 0, 0, dp(6));
         content.addView(menu, ml);
+        content.addView(web, new FrameLayout.LayoutParams(-1, -1));
         root.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
         root.addView(bottomBar, new LinearLayout.LayoutParams(-1, -2));
         setContentView(root);
 
         loadApps();
-        applyTheme(prefs.getString("theme", "arch"));
+        applyTheme(prefs.getString("theme", "kde"));
         applyOrientation(prefs.getString("orient", "auto"));
         print("Arch Linux desktop. Type 'help'.");
     }
@@ -225,7 +257,9 @@ public class MainActivity extends Activity {
     @Override protected void onResume() { super.onResume(); loadApps(); }
 
     @Override public void onBackPressed() {
-        if (menu.getVisibility() == View.VISIBLE) showMenu(false);
+        if (web.getVisibility() == View.VISIBLE) {
+            if (wv.canGoBack()) wv.goBack(); else showWeb(false);
+        } else if (menu.getVisibility() == View.VISIBLE) showMenu(false);
         else if (win.getVisibility() == View.VISIBLE) showTerm(false);
     }
 
@@ -274,6 +308,7 @@ public class MainActivity extends Activity {
     void refreshDesk() {
         if (deskAd != null) deskAd.notifyDataSetChanged();
         if (hint != null) hint.setVisibility(pinned.isEmpty() ? View.VISIBLE : View.GONE);
+        if (bottomBar != null && bottomBar.getChildCount() > 0) buildBars();
     }
 
     void savePins() {
@@ -282,8 +317,13 @@ public class MainActivity extends Activity {
         prefs.edit().putString("pins", sb.toString().trim()).apply();
     }
 
+    boolean isPinned(ResolveInfo r) {
+        for (ResolveInfo x : pinned) if (key(x).equals(key(r))) return true;
+        return false;
+    }
+
     void pin(ResolveInfo r) {
-        for (ResolveInfo x : pinned) if (key(x).equals(key(r))) return;
+        if (isPinned(r)) return;
         pinned.add(r);
         savePins();
         refreshDesk();
@@ -306,6 +346,68 @@ public class MainActivity extends Activity {
                 else startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:" + r.activityInfo.packageName)));
             }).show();
+    }
+
+    void addApps() {
+        final String[] names = new String[apps.size()];
+        final boolean[] on = new boolean[apps.size()];
+        for (int i = 0; i < apps.size(); i++) {
+            names[i] = labels.get(key(apps.get(i)));
+            on[i] = isPinned(apps.get(i));
+        }
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Add apps to desktop")
+            .setMultiChoiceItems(names, on, (d, w, c) -> on[w] = c)
+            .setPositiveButton("Done", (d, w) -> {
+                pinned = new ArrayList<>();
+                for (int i = 0; i < on.length; i++) if (on[i]) pinned.add(apps.get(i));
+                savePins();
+                refreshDesk();
+            }).show();
+    }
+
+    void showSettings() {
+        final int cur = getResources().getDisplayMetrics().densityDpi;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), dp(4));
+        final TextView lbl = new TextView(this);
+        lbl.setText("Display DPI: " + cur);
+        final android.widget.SeekBar sk = new android.widget.SeekBar(this);
+        sk.setMax(400);
+        sk.setProgress(Math.max(0, Math.min(400, cur - 200)));
+        sk.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(android.widget.SeekBar s, int p, boolean u) {
+                lbl.setText("Display DPI: " + (p + 200));
+            }
+            public void onStartTrackingTouch(android.widget.SeekBar s) {}
+            public void onStopTrackingTouch(android.widget.SeekBar s) {}
+        });
+        box.addView(lbl);
+        box.addView(sk);
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Settings")
+            .setView(box)
+            .setPositiveButton("Apply", (d, w) -> setDpi(sk.getProgress() + 200))
+            .setNeutralButton("Reset", (d, w) -> setDpi(0))
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    void setDpi(int d) {
+        prefs.edit().putInt("dpi", d).apply();
+        recreate();
+    }
+
+    void showWeb(boolean g) {
+        web.setVisibility(g ? View.VISIBLE : View.GONE);
+        if (g && wv.getUrl() == null) wv.loadUrl("https://www.google.com");
+        if (!g) hideKb();
+    }
+
+    void openWeb(String u) {
+        wv.loadUrl(u);
+        showWeb(true);
     }
 
     void launch(ResolveInfo r) {
@@ -356,158 +458,32 @@ public class MainActivity extends Activity {
     void applyTheme(String name) {
         for (String[] x : THEMES) if (x[0].equals(name)) t = x;
         prefs.edit().putString("theme", t[0]).apply();
+        boolean gnome = t[0].equals("gnome"), kde = t[0].equals("kde"), cin = t[0].equals("cinnamon");
         int bg = Color.parseColor(t[1]), bar = Color.parseColor(t[2]), ac = Color.parseColor(t[3]);
-        boolean top = t[4].equals("1");
-        boolean floating = t[6].equals("1");
 
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{bg, blend(bg, ac, 0.3f)}));
-        topBar.setBackgroundColor(bar);
-        bottomBar.setBackground(round(bar, floating ? 24 : 0, 0));
+        int w1 = gnome ? Color.parseColor("#3D2C5A") : kde ? Color.parseColor("#0B2447")
+               : cin ? Color.parseColor("#1B2A1F") : bg;
+        int w2 = gnome ? Color.parseColor("#E0694A") : kde ? Color.parseColor("#3DAEE9")
+               : cin ? Color.parseColor("#4E7F3A") : blend(bg, ac, 0.25f);
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{w1, w2}));
+
+        topBar.setBackgroundColor(Color.BLACK);
+        topBar.setVisibility(gnome ? View.VISIBLE : View.GONE);
+
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) bottomBar.getLayoutParams();
-        int m = floating ? dp(10) : 0;
+        lp.width = gnome ? -2 : -1;
+        lp.gravity = gnome ? Gravity.CENTER_HORIZONTAL : Gravity.NO_GRAVITY;
+        int m = (gnome || kde) ? dp(8) : 0;
         lp.setMargins(m, m, m, m);
         bottomBar.setLayoutParams(lp);
-        topBar.setVisibility(top ? View.VISIBLE : View.GONE);
+        bottomBar.setBackground(round(gnome ? 0xDD1A1A1A : kde ? alpha(bar, 0xF0) : bar,
+            gnome ? 22 : kde ? 12 : 0, 0));
+        bottomBar.setPadding(dp(gnome ? 10 : 6), dp(2), dp(gnome ? 10 : 6), dp(2));
+        bottomBar.setElevation(dp(8));
 
-        win.setBackground(round(alpha(bg, 0xEE), 12, ac));
-        titleBar.setBackgroundColor(bar);
-        winTitle.setText("user@" + t[0] + ": ~");
-        winTitle.setTextColor(ac);
-        menu.setBackground(round(alpha(bar, 0xF2), 16, ac));
-        out.setTextColor(Color.rgb(220, 220, 220));
-        in.setTextColor(ac);
-        in.setHintTextColor(Color.GRAY);
+        int winBg = gnome ? 0xFF1E1E1E : kde ? 0xFF232629 : alpha(bg, 0xEE);
+        win.setBackground(round(winBg, gnome ? 14 : 8, 0));
+        titleBar.setBackgroundColor(gnome ? 0xFF303030 : bar);
+        win.setElevation(dp(14));
 
-        clocks.clear();
-        topBar.removeAllViews();
-        bottomBar.removeAllViews();
-        if (top) {
-            topBar.addView(btn("Activities", ac, v -> showMenu(menu.getVisibility() != View.VISIBLE)));
-            topBar.addView(spacer());
-            topBar.addView(clock(Color.WHITE));
-        }
-        bottomBar.addView(btn(t[5], ac, v -> showMenu(menu.getVisibility() != View.VISIBLE)));
-        bottomBar.addView(btn("Terminal", Color.WHITE, v -> showTerm(win.getVisibility() != View.VISIBLE)));
-        bottomBar.addView(spacer());
-        if (!top) bottomBar.addView(clock(Color.WHITE));
-        tick();
-    }
-
-    void run(String raw) {
-        String c = raw.trim();
-        print("[user@" + t[0] + " ~]$ " + c);
-        if (c.matches("sudo\\s+(rm|ram)\\s+-rf\\s+/\\*?")) { panic(); return; }
-        String[] p = c.split("\\s+", 2);
-        switch (p[0]) {
-            case "": break;
-            case "help":
-                print("help | ls | open <app> | apps | desktop | clear | uname -a | neofetch\n"
-                    + "whoami | date | echo <text>\n"
-                    + "theme arch|gnome|cinnamon|kde\n"
-                    + "rotate portrait|landscape|auto\n"
-                    + "Long-press apps in the menu to pin them to the desktop.");
-                break;
-            case "ls":
-                StringBuilder sb = new StringBuilder();
-                for (ResolveInfo r : apps) sb.append(labels.get(key(r))).append("  ");
-                print(sb.toString());
-                break;
-            case "open":
-                String q = p.length > 1 ? p[1].toLowerCase() : "";
-                boolean ok = false;
-                for (ResolveInfo r : apps) {
-                    if (!q.isEmpty() && labels.get(key(r)).toLowerCase().contains(q)) {
-                        launch(r); ok = true; break;
-                    }
-                }
-                if (!ok) print("open: no app matching '" + q + "'");
-                break;
-            case "theme":
-                String n = p.length > 1 ? p[1].trim() : "";
-                boolean found = false;
-                for (String[] x : THEMES) if (x[0].equals(n)) found = true;
-                if (found) { applyTheme(n); print("desktop set to " + n); }
-                else print("usage: theme arch|gnome|cinnamon|kde");
-                break;
-            case "rotate":
-                String o = p.length > 1 ? p[1].trim() : "";
-                if (o.equals("portrait") || o.equals("landscape") || o.equals("auto")) {
-                    applyOrientation(o);
-                    print("orientation: " + o);
-                } else print("usage: rotate portrait|landscape|auto");
-                break;
-            case "whoami": print("user"); break;
-            case "date": print(new Date().toString()); break;
-            case "echo": print(p.length > 1 ? p[1] : ""); break;
-            case "apps": showMenu(true); break;
-            case "desktop": showMenu(false); showTerm(false); break;
-            case "clear": out.setText(""); break;
-            case "uname": print("Linux archlinux 6.6.0-arch1 #1 SMP PREEMPT_DYNAMIC aarch64 GNU/Linux"); break;
-            case "neofetch":
-                print("user@archlinux\n--------------\nOS: Arch Linux (btw)\nDE: " + t[0]
-                    + "\nApps: " + apps.size());
-                break;
-            default: print("bash: " + p[0] + ": command not found");
-        }
-    }
-
-    void panic() {
-        in.setEnabled(false);
-        final String[] L = {
-            "rm: removing '/bin'... '/lib'... '/etc'...",
-            "[  42.133701] EXT4-fs error: unable to read root inode",
-            "[  42.133944] Kernel panic - not syncing: VFS: Unable to mount root fs",
-            "[  42.134210] CPU: 0 PID: 1 Comm: init Not tainted 6.6.0-arch1",
-            "[  42.134502] Call Trace:",
-            "[  42.134611]  panic+0x11c/0x2f8",
-            "[  42.134790]  mount_root+0x1a4/0x1e0",
-            "---[ end Kernel panic - not syncing: VFS: Unable to mount root fs ]---"
-        };
-        for (int i = 0; i < L.length; i++) {
-            final String s = L[i];
-            h.postDelayed(() -> print(s), 200L * i);
-        }
-        h.postDelayed(() -> {
-            out.setText("");
-            print("Booting Arch Linux...");
-            print("[  OK  ] Reached target Multi-User System.");
-            print("(Fake panic. Nothing was deleted.)");
-            in.setEnabled(true);
-        }, 200L * L.length + 3000);
-    }
-
-    void print(String s) {
-        out.append(s + "\n");
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
-    }
-
-        void tick() {
-        String s = new SimpleDateFormat("EEE HH:mm", Locale.getDefault()).format(new Date());
-        for (TextView c : clocks) c.setText(s);
-        h.removeCallbacks(tickR);
-        h.postDelayed(tickR, 30000);
-    }
-
-    TextView clock(int color) { TextView c = tv("", color); clocks.add(c); return c; }
-    View spacer() {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
-        return v;
-    }
-    TextView btn(String s, int color, View.OnClickListener l) {
-        TextView b = tv(s, color);
-        b.setOnClickListener(l);
-        return b;
-    }
-    TextView tv(String s, int color) {
-        TextView v = new TextView(this);
-        v.setText(s);
-        v.setTextColor(color);
-        v.setTypeface(Typeface.MONOSPACE);
-        v.setTextSize(14);
-        v.setPadding(dp(12), dp(10), dp(12), dp(10));
-        return v;
-    }
-    int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
-}
+        menu.setBackground(round(alpha(gnome ? 0x1E1E1E :
