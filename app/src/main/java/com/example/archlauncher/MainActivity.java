@@ -12,13 +12,19 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -52,11 +58,12 @@ public class MainActivity extends Activity {
 
     SharedPreferences prefs;
     PackageManager pm;
+    FrameLayout top;
     LinearLayout root, topBar, bottomBar, win, titleBar, menu, web;
     FrameLayout content;
     GridView menuGrid, deskGrid;
     ScrollView scroll;
-    TextView out, winTitle, hint;
+    TextView out, winTitle, hint, panicView;
     EditText in, search;
     android.webkit.WebView wv;
     BaseAdapter menuAd, deskAd;
@@ -68,6 +75,7 @@ public class MainActivity extends Activity {
     HashMap<String, Drawable> icons = new HashMap<>();
     String[] t = THEMES[0];
     boolean maxed = false;
+    boolean panicking = false;
     String clockFmt = "EEE HH:mm";
     Handler h = new Handler(Looper.getMainLooper());
     Runnable tickR = this::tick;
@@ -167,7 +175,7 @@ public class MainActivity extends Activity {
         scroll = new ScrollView(this);
         out = new TextView(this);
         out.setTypeface(Typeface.MONOSPACE);
-        out.setTextSize(13);
+        out.setTextSize(12);
         out.setPadding(dp(12), dp(8), dp(12), dp(8));
         scroll.addView(out);
         in = new EditText(this);
@@ -246,17 +254,33 @@ public class MainActivity extends Activity {
         root.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
         root.addView(bottomBar, new LinearLayout.LayoutParams(-1, -2));
-        setContentView(root);
+
+        // full-screen kernel panic overlay
+        panicView = new TextView(this);
+        panicView.setBackgroundColor(Color.BLACK);
+        panicView.setTextColor(Color.WHITE);
+        panicView.setTypeface(Typeface.MONOSPACE);
+        panicView.setTextSize(9.5f);
+        panicView.setPadding(dp(8), dp(30), dp(8), dp(8));
+        panicView.setClickable(true);
+        panicView.setVisibility(View.GONE);
+
+        top = new FrameLayout(this);
+        top.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        top.addView(panicView, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(top);
 
         loadApps();
         applyTheme(prefs.getString("theme", "kde"));
         applyOrientation(prefs.getString("orient", "auto"));
-        print("Arch Linux desktop. Type 'help'.");
+        print("Arch Linux " + System.getProperty("os.version", "6.6") + " (tty1)");
+        print("Type 'help' for commands, 'neofetch' for system info.\n");
     }
 
     @Override protected void onResume() { super.onResume(); loadApps(); }
 
     @Override public void onBackPressed() {
+        if (panicking) return;
         if (web.getVisibility() == View.VISIBLE) {
             if (wv.canGoBack()) wv.goBack(); else showWeb(false);
         } else if (menu.getVisibility() == View.VISIBLE) showMenu(false);
@@ -371,7 +395,16 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(12), dp(20), dp(4));
+        TextView themeLbl = new TextView(this);
+        themeLbl.setText("Desktop theme (tap one):");
+        LinearLayout row = new LinearLayout(this);
+        for (final String[] th : THEMES) {
+            TextView tb = tv(th[0], Color.parseColor(th[3]));
+            tb.setOnClickListener(v -> applyTheme(th[0]));
+            row.addView(tb);
+        }
         final TextView lbl = new TextView(this);
+        lbl.setPadding(0, dp(12), 0, 0);
         lbl.setText("Display DPI: " + cur);
         final android.widget.SeekBar sk = new android.widget.SeekBar(this);
         sk.setMax(400);
@@ -383,14 +416,16 @@ public class MainActivity extends Activity {
             public void onStartTrackingTouch(android.widget.SeekBar s) {}
             public void onStopTrackingTouch(android.widget.SeekBar s) {}
         });
+        box.addView(themeLbl);
+        box.addView(row);
         box.addView(lbl);
         box.addView(sk);
         new android.app.AlertDialog.Builder(this)
             .setTitle("Settings")
             .setView(box)
-            .setPositiveButton("Apply", (d, w) -> setDpi(sk.getProgress() + 200))
-            .setNeutralButton("Reset", (d, w) -> setDpi(0))
-            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Apply DPI", (d, w) -> setDpi(sk.getProgress() + 200))
+            .setNeutralButton("Reset DPI", (d, w) -> setDpi(0))
+            .setNegativeButton("Close", null)
             .show();
     }
 
@@ -459,31 +494,4 @@ public class MainActivity extends Activity {
         for (String[] x : THEMES) if (x[0].equals(name)) t = x;
         prefs.edit().putString("theme", t[0]).apply();
         boolean gnome = t[0].equals("gnome"), kde = t[0].equals("kde"), cin = t[0].equals("cinnamon");
-        int bg = Color.parseColor(t[1]), bar = Color.parseColor(t[2]), ac = Color.parseColor(t[3]);
-
-        int w1 = gnome ? Color.parseColor("#3D2C5A") : kde ? Color.parseColor("#0B2447")
-               : cin ? Color.parseColor("#1B2A1F") : bg;
-        int w2 = gnome ? Color.parseColor("#E0694A") : kde ? Color.parseColor("#3DAEE9")
-               : cin ? Color.parseColor("#4E7F3A") : blend(bg, ac, 0.25f);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{w1, w2}));
-
-        topBar.setBackgroundColor(Color.BLACK);
-        topBar.setVisibility(gnome ? View.VISIBLE : View.GONE);
-
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) bottomBar.getLayoutParams();
-        lp.width = gnome ? -2 : -1;
-        lp.gravity = gnome ? Gravity.CENTER_HORIZONTAL : Gravity.NO_GRAVITY;
-        int m = (gnome || kde) ? dp(8) : 0;
-        lp.setMargins(m, m, m, m);
-        bottomBar.setLayoutParams(lp);
-        bottomBar.setBackground(round(gnome ? 0xDD1A1A1A : kde ? alpha(bar, 0xF0) : bar,
-            gnome ? 22 : kde ? 12 : 0, 0));
-        bottomBar.setPadding(dp(gnome ? 10 : 6), dp(2), dp(gnome ? 10 : 6), dp(2));
-        bottomBar.setElevation(dp(8));
-
-        int winBg = gnome ? 0xFF1E1E1E : kde ? 0xFF232629 : alpha(bg, 0xEE);
-        win.setBackground(round(winBg, gnome ? 14 : 8, 0));
-        titleBar.setBackgroundColor(gnome ? 0xFF303030 : bar);
-        win.setElevation(dp(14));
-
-        menu.setBackground(round(alpha(gnome ? 0x1E1E1E :
+        int bg = Color.parseColor(t[1]), bar = Co
